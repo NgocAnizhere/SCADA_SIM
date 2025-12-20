@@ -1,36 +1,46 @@
 import pandas as pd
-from sklearn.ensemble import RandomForestClassifier
-from sklearn.model_selection import train_test_split
+import joblib
+import os
+
+
+def feature_engineering(df):
+    # CẬP NHẬT TÊN CỘT: switching_value
+    df['change'] = df['switching_value'].diff().abs().fillna(0)
+    df['switch_count_rolling'] = df['change'].rolling(window=10).sum().fillna(0)
+    return df
 
 
 def run_digital_analysis():
+    # 1. Load Data
     try:
-        df = pd.read_csv('../data/DL_data.csv')
+        df = pd.read_csv('data/live/digital_live.csv')
     except FileNotFoundError:
         return 0, pd.DataFrame()
 
     total_samples = len(df)
 
-    features = ['valve_state', 'switch_count', 'flow_sensor']
-    X = df[features]
-    y = df['label']
+    # 2. Feature Engineering
+    df = feature_engineering(df)
 
-    X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.3, random_state=42)
+    # 3. Load Model & Predict
+    # Dùng đúng tên cột như lúc train
+    features = ['switching_value', 'switch_count_rolling', 'flow']
 
-    rf_model = RandomForestClassifier(n_estimators=100, random_state=42)
-    rf_model.fit(X_train, y_train)
+    model_path = 'models/digital_brain.pkl'
+    if not os.path.exists(model_path):
+        return 0, pd.DataFrame()
 
-    df['prediction'] = rf_model.predict(X)
+    model = joblib.load(model_path)
+    df['prediction'] = model.predict(df[features])
 
+    # 4. Filter Errors
     errors = df[df['prediction'] != 0].copy()
 
     def get_error_name(code):
-        if code == 1: return "Correlation Break"
-        if code == 2: return "Chattering"
+        if code == 1: return "Correlation Error (Logic)"
         return "Unknown"
 
     errors['error_type'] = errors['prediction'].apply(get_error_name)
-    errors['time_step'] = errors.index
 
-    # Trả về các cột quan trọng
-    return total_samples, errors[['time_step', 'valve_state', 'switch_count', 'flow_sensor', 'error_type']]
+    # Trả về kết quả với các tên cột mới
+    return total_samples, errors[['time_stamp', 'device_id', 'switching_value', 'flow', 'error_type']]
